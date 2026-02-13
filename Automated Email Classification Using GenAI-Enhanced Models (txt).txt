@@ -1,0 +1,263 @@
+import pandas as pd
+import random
+
+spam_templates = [
+    "win a free {item}",
+    "claim your {reward} now",
+    "congratulations you won {item}",
+    "urgent offer click now to get {reward}",
+    "limited time prize {item}"
+]
+
+promo_templates = [
+    "get {discount}% off on {product}",
+    "exclusive sale on {product}",
+    "big savings on {product}",
+    "special discount for today on {product}",
+    "festival sale buy {product}"
+]
+
+support_templates = [
+    "unable to login to my account",
+    "my {service} is not working",
+    "need help with {service}",
+    "problem with {service} please assist",
+    "refund not received for {service}"
+]
+
+personal_templates = [
+    "are we meeting today",
+    "please call me when free",
+    "let us meet tomorrow",
+    "did you finish the work",
+    "how was your day"
+]
+
+items = ["iphone", "laptop", "voucher", "cash prize", "gift card"]
+rewards = ["bonus", "reward", "cashback", "coupon"]
+products = ["shoes", "mobiles", "electronics", "clothes", "watches"]
+services = ["payment", "order", "account", "delivery", "subscription"]
+discounts = [10, 20, 30, 40, 50, 60, 70]
+
+def generate_emails(templates, label, count):
+    data = []
+    for _ in range(count):
+        template = random.choice(templates)
+        text = template.format(
+            item=random.choice(items),
+            reward=random.choice(rewards),
+            product=random.choice(products),
+            service=random.choice(services),
+            discount=random.choice(discounts)
+        )
+        data.append((text, label))
+    return data
+
+data = []
+data += generate_emails(spam_templates, "Spam", 1000)
+data += generate_emails(promo_templates, "Promotions", 1000)
+data += generate_emails(support_templates, "Support", 1000)
+data += generate_emails(personal_templates, "Personal", 1000)
+
+df = pd.DataFrame(data, columns=["text", "label"])
+
+df = df.sample(frac=1, random_state=42).reset_index(drop=True)
+df['label'].value_counts()
+
+import re
+import string
+
+def clean_text(text):
+    text = text.lower()
+    text = re.sub(r'\d+', '', text)        # remove numbers
+    text = text.translate(str.maketrans('', '', string.punctuation))
+    text = text.strip()
+    return text
+
+df['clean_text'] = df['text'].apply(clean_text)
+df[['text', 'clean_text']].head()
+
+from sklearn.model_selection import train_test_split
+X = df['clean_text']
+y = df['label']
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,       
+    random_state=42,
+    stratify=y            
+)
+
+print("Training samples:", X_train.shape[0])
+print("Testing samples :", X_test.shape[0])
+
+print("\nTraining label distribution:")
+print(y_train.value_counts())
+
+print("\nTesting label distribution:")
+print(y_test.value_counts())
+
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+tfidf = TfidfVectorizer(
+    stop_words='english',
+    max_features=10000
+)
+
+X_train_tfidf = tfidf.fit_transform(X_train)
+X_test_tfidf  = tfidf.transform(X_test)
+
+tfidf_model = LogisticRegression(max_iter=1000)
+tfidf_model.fit(X_train_tfidf, y_train)
+
+from sklearn.metrics import classification_report
+
+y_pred_tfidf = tfidf_model.predict(X_test_tfidf)
+print(classification_report(y_test, y_pred_tfidf))
+
+!pip install genism
+from gensim.models import FastText
+X_train_tokens = [text.split() for text in X_train]
+X_test_tokens = [text.split() for text in X_test]
+fasttext_model = FastText(
+    sentences=X_train_tokens,
+    vector_size=100,
+    window=5,
+    min_count=1,
+    workers=4,
+    epochs=10
+)
+
+import numpy as np
+
+def sentence_vector(sentence, model):
+    vectors = [model.wv[word] for word in sentence if word in model.wv]
+    if len(vectors) == 0:
+        return np.zeros(model.vector_size)
+    return np.mean(vectors, axis=0)
+
+X_train_ft = np.array([sentence_vector(s, fasttext_model) for s in X_train_tokens])
+X_test_ft = np.array([sentence_vector(s, fasttext_model) for s in X_test_tokens])
+
+from sklearn.linear_model import LogisticRegression
+
+fasttext_clf = LogisticRegression(max_iter=1000)
+fasttext_clf.fit(X_train_ft, y_train)
+
+from sklearn.metrics import classification_report
+
+y_pred_fasttext = fasttext_clf.predict(X_test_ft)
+print(classification_report(y_test, y_pred_fasttext))
+
+from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+import matplotlib.pyplot as plt
+
+cm_ft = confusion_matrix(y_test, y_pred_fasttext, labels=tfidf_model.classes_)
+disp_ft = ConfusionMatrixDisplay(
+    confusion_matrix=cm_ft,
+    display_labels=tfidf_model.classes_
+)
+
+disp_ft.plot(cmap="Oranges")
+plt.title("Confusion Matrix – fastText Model")
+plt.show()
+
+!pip install transformers torch --quiet
+import torch
+from transformers import AutoTokenizer, AutoModel
+tokenizer = AutoTokenizer.from_pretrained("distilbert-base-uncased")
+bert_model = AutoModel.from_pretrained("distilbert-base-uncased")
+
+def get_bert_embedding(text):
+    inputs = tokenizer(
+        text,
+        return_tensors="pt",
+        truncation=True,
+        padding=True,
+        max_length=128
+    )
+    
+    with torch.no_grad():
+        outputs = bert_model(**inputs)
+    
+    embedding = outputs.last_hidden_state.mean(dim=1)
+    return embedding.squeeze().numpy()
+
+import numpy as np
+
+X_train_bert = np.array([get_bert_embedding(text) for text in X_train])
+X_test_bert = np.array([get_bert_embedding(text) for text in X_test])
+
+from sklearn.linear_model import LogisticRegression
+
+bert_clf = LogisticRegression(max_iter=1000)
+bert_clf.fit(X_train_bert, y_train)
+
+from sklearn.metrics import classification_report
+
+y_pred_bert = bert_clf.predict(X_test_bert)
+print(classification_report(y_test, y_pred_bert))
+
+from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+import matplotlib.pyplot as plt
+
+cm_bert = confusion_matrix(y_test, y_pred_bert, labels=bert_clf.classes_)
+disp_bert = ConfusionMatrixDisplay(
+    confusion_matrix=cm_bert,
+    display_labels=bert_clf.classes_
+)
+
+disp_bert.plot(cmap="Greens")
+plt.title("Confusion Matrix – GenAI Transformer Model")
+plt.show()
+
+from sklearn.metrics import f1_score
+
+f1_tfidf = f1_score(y_test, y_pred_tfidf, average="weighted")
+f1_fasttext = f1_score(y_test, y_pred_fasttext, average="weighted")
+f1_genai = f1_score(y_test, y_pred_bert, average="weighted")
+
+print("TF-IDF F1-score    :", f1_tfidf)
+print("fastText F1-score  :", f1_fasttext)
+print("GenAI F1-score     :", f1_genai)
+
+comparison_df = pd.DataFrame({
+    "Model": ["TF-IDF", "fastText", "GenAI (Transformer)"],
+    "Approach": [
+        "Statistical Vectorization",
+        "Subword Embeddings",
+        "Contextual Transformer Embeddings"
+    ],
+    "F1-score": [f1_tfidf, f1_fasttext, f1_genai]
+})
+
+comparison_df
+
+comparison_df.set_index("Model")["F1-score"].plot(
+    kind="bar",
+    title="Model Performance Comparison (F1-score)",
+    ylabel="F1-score",
+    ylim=(0, 1),
+    grid=True
+)
+
+def predict_email_tfidf(text):
+    text = clean_text(text)
+    vector = tfidf.transform([text])
+    return tfidf_model.predict(vector)[0]
+
+predict_email_tfidf("Get 50 percent discount on laptops")
+
+def predict_email_fasttext(text):
+    tokens = text.lower().split()
+    vec = sentence_vector(tokens, fasttext_model).reshape(1, -1)
+    return fasttext_clf.predict(vec)[0]
+
+predict_email_fasttext("My refund is still not processed")
+
+def predict_email_genai(text):
+    emb = get_bert_embedding(text).reshape(1, -1)
+    return bert_clf.predict(emb)[0]
+
+predict_email_genai("Unable to login to my account")
